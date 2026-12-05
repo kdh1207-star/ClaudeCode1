@@ -597,3 +597,34 @@ test('내역 검색: 이름 또는 금액', () => {
   assert.equal(L.txMatchesSearch({ memo: '입금', amount: 1300000 }, '30만'), false); // 단위를 쓰면 정확히
   assert.equal(L.txMatchesSearch({ memo: '환불', amount: -4500 }, '4500'), true);
 });
+
+test('돌려받은 돈(정산): 입금을 항목에서 빼는 마이너스 지출로', () => {
+  const st = L.normalizeState({
+    settings: { startDay: 1 },
+    incomes: { '2026-12-01': 1000000 },
+    rules: [{ id: 'r', name: '김친구', flow: 'in', amount: 15000, target: 'c-fun' }],
+    transactions: [
+      { id: 'a', date: '2026-12-03', amount: 40000, memo: '고깃집', kind: 'expense', categoryId: 'c-food' },
+      { id: 'b', date: '2026-12-03', amount: 30000, memo: '이친구', kind: 'income' },
+    ],
+  });
+  const b = st.transactions[1];
+  Object.assign(b, L.refundPatch(b, 'c-food'));
+  assert.deepEqual([b.kind, b.categoryId, b.amount, b.method], ['expense', 'c-food', -30000, 'manual']);
+  const p = L.getPeriod('2026-12-03', 1);
+  let sum = L.summarizePeriod(st, p);
+  assert.equal(sum.rows.find((r) => r.category.id === 'c-food').spent, 10000);
+  assert.equal(sum.totalSpent, 10000);
+  assert.equal(sum.incomeReceived, 0);
+  assert.equal(sum.remaining, 990000);
+  // 다시 입금으로 되돌리면 금액은 양수
+  Object.assign(b, L.kindPatch(b, 'income'));
+  assert.deepEqual([b.kind, b.categoryId, b.amount], ['income', null, 30000]);
+  sum = L.summarizePeriod(st, p);
+  assert.equal(sum.totalSpent, 40000);
+  assert.equal(sum.incomeReceived, 30000);
+  // 규칙: 들어온 돈을 항목으로 보내면 정산
+  const t = { date: '2026-12-05', amount: 15000, memo: '김친구', kind: 'income' };
+  assert.equal(L.applyRules(t, st).id, 'r');
+  assert.deepEqual([t.kind, t.categoryId, t.amount, t.method], ['expense', 'c-fun', -15000, 'rule']);
+});

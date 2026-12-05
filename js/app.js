@@ -255,8 +255,12 @@
     if (editable) {
       // 항목과 종류(입금·이체)를 한 칸에서 고른다
       const current = kind !== 'expense' ? `kind:${kind}` : info.colorIndex >= 0 ? t.categoryId : '';
+      // 입금은 항목을 고르면 그 항목 지출에서 빼는 돈(정산·더치페이)이 된다
+      const catOpts = kind === 'income'
+        ? `<optgroup label="돌려받은 돈(정산) → 이 항목에서 빼기">${cats.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</optgroup>`
+        : categoryOptions(cats, current);
       meta.push(`<select class="tx-cat" data-id="${esc(t.id)}" aria-label="항목">
-        ${categoryOptions(cats, current)}
+        ${catOpts}
         <optgroup label="지출이 아님">
           <option value="kind:income" ${current === 'kind:income' ? 'selected' : ''}>입금</option>
           <option value="kind:transfer" ${current === 'kind:transfer' ? 'selected' : ''}>내 계좌 이체</option>
@@ -266,6 +270,7 @@
       meta.push(esc(kind === 'income' ? '입금' : kind === 'transfer' ? '내 계좌 이체' : info.name));
     }
     if (kind === 'expense' && info.colorIndex >= 0) meta.push(methodTag(t.method));
+    if (kind === 'expense' && t.amount < 0) meta.push('<span class="tag">정산·환불</span>');
     if (t.accountId && accountName(t.accountId)) meta.push(`<span>${esc(accountName(t.accountId))}</span>`);
     if (t.source === 'sms' || t.source === 'bank') meta.push(`<span class="tag">${t.source === 'bank' ? '은행 알림' : '문자'}</span>`);
     // 날짜는 그대로 두고 계산할 기간만 앞뒤로 옮긴다 (예: 시작일 하루 전에 들어온 월급)
@@ -319,7 +324,14 @@
     container.querySelectorAll('.tx-cat').forEach((s) => s.addEventListener('change', quiet(async () => {
       const t = S().transactions.find((x) => x.id === s.dataset.id);
       if (s.value.startsWith('kind:')) {
-        await busy(null, () => store.updateTransaction(t.id, { kind: s.value.slice(5), categoryId: null, method: null }));
+        await busy(null, () => store.updateTransaction(t.id, L.kindPatch(t, s.value.slice(5))));
+        render();
+        return;
+      }
+      // 입금에 항목을 고르면: 그 항목 지출에서 빼는 정산으로
+      if (L.kindOf(t) === 'income' && s.value) {
+        await busy(null, () => store.updateTransaction(t.id, L.refundPatch(t, s.value)));
+        toast(`이 입금을 ${categoryInfo(s.value, planForTx(t).categories).name} 지출에서 빼는 돈(정산)으로 바꿨어요.`);
         render();
         return;
       }
@@ -758,7 +770,8 @@
     const groups = L.unclassifiedGroups(S(), currentPeriod);
     const count = groups.reduce((n, g) => n + g.items.length, 0);
     const total = groups.reduce((n, g) => n + g.total, 0);
-    $('#sort-title').textContent = '이 기간 미분류';
+    $('#sort-title').firstChild.nodeValue = '이 기간 미분류';
+    renderSortIncomes();
     $('#sort-total').textContent = count ? `${count}건 · ${won(total)}` : '';
 
     // 다른 기간에 남은 미분류: 눌러서 그 기간으로 이동
@@ -808,6 +821,19 @@
     });
   }
 
+  // 이 기간 입금: 친구에게 나눠 낸 돈을 돌려받은 것이면 항목을 골라 그 항목 지출에서 뺀다
+  function renderSortIncomes() {
+    const incomes = L.txsInPeriod(S(), currentPeriod).filter((t) => L.kindOf(t) === 'income')
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+    const el = $('#sort-incomes');
+    el.innerHTML = incomes.length
+      ? `<div class="card"><div class="card-head"><h2>이 기간 입금 ${helpBtn('refund')}</h2><span class="muted small">${incomes.length}건</span></div>
+          <p class="muted small">더치페이·정산으로 돌려받은 돈이면 항목을 고르세요. 그 항목 사용액에서 빠져요. 월급처럼 그냥 수입이면 그대로 두면 돼요.</p>
+          <div class="tx-list">${incomes.map((t) => txRow(t)).join('')}</div></div>`
+      : '';
+    bindTxEvents(el);
+  }
+
   async function assignGroup(g, categoryId, kind) {
     const learn = $('#sort-learn').checked;
     if (categoryId && learn) {
@@ -818,7 +844,7 @@
     await busy(g.items.length > 3 ? '정리하는 중…' : null, async () => {
       for (const t of g.items) {
         if (kind) {
-          await store.updateTransaction(t.id, { kind, categoryId: null, method: null });
+          await store.updateTransaction(t.id, L.kindPatch(t, kind));
           done += 1;
         } else if (planForTx(t).categories.some((c) => c.id === categoryId)) {
           // 그 날짜의 계획에 없는 항목이면 건너뛴다 (지난 기간 계획과 항목이 다를 수 있음)
@@ -1499,7 +1525,7 @@
         for (const t of targets) {
           const x = { ...t };
           if (!L.applyRules(x, { ...S(), rules: [rule] })) continue;
-          await store.updateTransaction(t.id, { kind: x.kind, categoryId: x.categoryId, method: x.method });
+          await store.updateTransaction(t.id, { kind: x.kind, categoryId: x.categoryId, method: x.method, amount: x.amount });
           done += 1;
         }
       });
@@ -1786,7 +1812,14 @@
       <li><b>4500</b>처럼 숫자만 쓰면 금액에 그 숫자가 들어간 내역을 찾아요.</li>
       <li><b>30만</b>, <b>3만5천</b>처럼 단위를 쓰면 정확히 그 금액인 내역을 찾아요.</li>
       <li>이름(✎)을 누르면 그 내역 하나의 이름을 바꿀 수 있어요.</li>
+      <li>입금 내역에서 항목을 고르면 그 항목에서 빼는 <b>정산</b>이 돼요(더치페이로 돌려받은 돈).</li>
       <li>항목 칸에서 고른 것은 그 내역 하나에만 적용돼요. 기간 칸에서는 날짜는 그대로 두고 계산할 기간만 앞뒤로 옮길 수 있어요.</li></ul>`],
+    refund: ['돌려받은 돈(정산)', `<p>친구와 먹은 밥값을 내가 다 내고 나중에 나눠 받았다면, 받은 돈은 수입이 아니라 <b>그 지출을 줄이는 돈</b>이에요.</p>
+      <ul><li>입금 내역의 항목 칸에서 항목을 고르면 그 금액이 <b>마이너스 지출</b>이 되어 그 항목 사용액에서 빠져요. 목록에는 <b>정산·환불</b> 표시와 + 금액으로 보여요.</li>
+      <li>예: 식비로 4만 원 결제 → 친구 3명에게 3만 원 받음 → 식비 사용액은 1만 원.</li>
+      <li>남은 돈도 그만큼 늘어나요. '받은 입금' 합계에서는 빠져요.</li>
+      <li>되돌리려면 항목 칸에서 다시 <b>입금</b>을 고르면 돼요.</li>
+      <li>같은 사람이 매달 같은 금액을 보내면 조건 규칙(들어온 돈 · 금액 · 날짜 → 항목)으로 자동으로 정산할 수 있어요.</li></ul>`],
     transfer: ['내 계좌 이체 판정', `<ul><li>문자 알림은 AI가 판정해요. 상대방이 <b>내 이름</b>이거나 상대 계좌가 <b>등록된 내 계좌</b>면 내 계좌 이체예요.</li>
       <li>저축 계좌나 적금·증권 계좌로 옮긴 돈은 <b>저축/투자 항목 지출</b>로 기록해요.</li>
       <li>파일 가져오기는 사용처에 내 이름이 있으면 내 계좌 이체예요(카드 결제 제외).</li>
@@ -1796,7 +1829,8 @@
       <li><b>잔액 보정</b>: 정산 전 지출 − (지금 잔액 − 기준 잔액). 아직 안 쓰고 남은 돈만큼 빼는 거예요.</li></ul>`],
     sort: ['미분류 정리', `<ul><li>이 기간의 미분류 지출을 <b>같은 사용처끼리 묶어서</b> 보여 줘요. 묶음째로 항목을 고르면 한 번에 정리돼요.</li>
       <li>고른 항목은 그 내역들에만 적용돼요. <b>규칙도 만들기</b>를 체크하면 앞으로 같은 이름도 자동으로 분류해요.</li>
-      <li>다른 기간에 남은 미분류는 아래에 따로 보여요.</li></ul>`],
+      <li>다른 기간에 남은 미분류는 아래에 따로 보여요.</li>
+      <li>아래 <b>이 기간 입금</b>에서 더치페이로 돌려받은 돈을 항목에 정산할 수 있어요.</li></ul>`],
     manual: ['직접 입력', `<p>항목을 <b>자동 분류</b>로 두면 규칙 → AI → 키워드 순서로 정해져요. 결제수단을 고르면 그 계좌·카드 사용액에 들어가요.</p>`],
     paste: ['내역 붙여넣기', `<p>카드 문자나 내역 여러 줄을 붙여넣으면 날짜·금액·사용처를 읽어요. 이미 있는 내역과 겹치면 '중복?'으로 표시하고 빼 둬요.</p>`],
     import: ['거래내역 파일 가져오기', `<ul><li>.xlsx와 CSV를 읽어요. 날짜·금액 칸이 있는 표를 스스로 찾아요.</li>
@@ -1812,7 +1846,7 @@
     rules: ['자동 분류 규칙', `<ul><li>규칙은 AI보다 먼저 적용돼요.</li>
       <li><b>이름만</b> 넣으면 사용처 이름이 똑같은 지출에 적용돼요.</li>
       <li><b>조건 더하기</b>를 쓰면 계좌·들어온/나간 돈·금액·매달 날짜(앞뒤 2일)가 모두 맞을 때 적용돼요. 이름을 함께 넣으면 그 글자가 들어간 내역만이에요.</li>
-      <li>결과로 <b>내 계좌 이체</b>도 고를 수 있어요. 들어온 돈을 항목으로 보내면 그 금액이 그 항목 지출이 돼요.</li>
+      <li>결과로 <b>내 계좌 이체</b>도 고를 수 있어요. <b>들어온 돈</b>을 항목으로 보내면 그 항목 지출에서 빼는 <b>정산</b>이 돼요. 예: 매달 친구가 보내 주는 구독료 몫.</li>
       <li>직접 고른 내역은 규칙이 바꾸지 않아요.</li></ul>`],
     assets: ['자산', `<ul><li><b>총 자산</b> = 등록한 계좌(카드 제외)의 잔액 합</li>
       <li>잔액은 은행 알림과 거래내역 파일로 자동으로 바뀌고, 직접 고칠 수도 있어요.</li>

@@ -307,17 +307,29 @@
     return true;
   }
 
-  // 맞는 규칙이 있으면 내역을 바꾸고 그 규칙을 돌려준다. 결과 항목이 그 기간 계획에 없으면 건너뛴다
+  // 돌려받은 돈(정산·더치페이)을 그 항목 지출에서 빼는 내역으로: 금액을 마이너스 지출로 바꾼다
+  function refundPatch(t, categoryId, method = 'manual') {
+    return { kind: 'expense', categoryId, method, amount: -Math.abs(Number(t.amount) || 0) };
+  }
+
+  // 지출(또는 정산) 내역을 다시 입금·이체로: 금액은 양수로
+  function kindPatch(t, kind) {
+    return { kind, categoryId: null, method: null, amount: Math.abs(Number(t.amount) || 0) };
+  }
+
+  // 맞는 규칙이 있으면 내역을 바꾸고 그 규칙을 돌려준다. 결과 항목이 그 기간 계획에 없으면 건너뛴다.
+  // 들어온 돈을 항목으로 보내면 그 항목에서 빼는 정산(마이너스 지출)이 된다
   function applyRules(item, state) {
     for (const rule of state.rules || []) {
       if (!ruleMatches(rule, item)) continue;
       if (rule.target === 'transfer') {
-        Object.assign(item, { kind: 'transfer', categoryId: null, method: null });
+        Object.assign(item, kindPatch(item, 'transfer'));
         return rule;
       }
       const cats = planFor(state, txPeriod(item, state.settings.startDay).key).categories;
       if (!cats.some((c) => c.id === rule.target)) continue;
-      Object.assign(item, { kind: 'expense', categoryId: rule.target, method: 'rule' });
+      if (kindOf(item) === 'income') Object.assign(item, refundPatch(item, rule.target, 'rule'));
+      else Object.assign(item, { kind: 'expense', categoryId: rule.target, method: 'rule' });
       return rule;
     }
     return null;
@@ -1300,6 +1312,8 @@
     getPeriod,
     payAccountForMemo,
     normalizeRule,
+    refundPatch,
+    kindPatch,
     ruleMatches,
     applyRules,
     ruleTargets,

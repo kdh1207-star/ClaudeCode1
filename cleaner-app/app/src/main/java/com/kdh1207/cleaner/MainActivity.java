@@ -16,12 +16,16 @@ import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
+import android.text.InputType;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
@@ -31,6 +35,7 @@ import android.webkit.MimeTypeMap;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -76,11 +81,13 @@ public class MainActivity extends Activity {
     private Thumbs thumbs;
 
     // 고르기
+    private List<FileItem> allFiles;       // 검색한 전체 파일 (오래된 순)
     private List<FileItem> queue;          // 오래된 순, 아직 안 고른 파일 (pos 앞은 이미 고름)
     private int pos;
     private final ArrayDeque<Decision> history = new ArrayDeque<>();
     private boolean scanning;
     private boolean animating;
+    private boolean fast;                  // 버튼을 꾹 눌러 연속으로 넘기는 중
     private TextView scanText;
     private FrameLayout cardArea;
     private Card topCard;
@@ -290,7 +297,6 @@ public class MainActivity extends Activity {
         history.clear();
         render();
         boolean hidden = store.showHidden();
-        Set<FileItem.Type> types = store.types();
         List<File> roots = roots();
         new Thread(() -> {
             List<FileItem> all = Scanner.scan(roots, hidden, count -> runOnUiThread(() -> {
@@ -298,19 +304,30 @@ public class MainActivity extends Activity {
             }));
             Collections.sort(all, OLDEST_FIRST);
             runOnUiThread(() -> {
-                // 고른 기록은 화면 쪽에서 바뀌므로 여기(화면 스레드)에서 거른다
-                List<FileItem> list = new ArrayList<>();
-                for (FileItem f : all) {
-                    if (!types.contains(f.type)) continue;
-                    if (store.isKept(f) || store.inTrash(f.path)) continue;
-                    list.add(f);
-                }
-                queue = list;
-                pos = 0;
+                allFiles = all;
                 scanning = false;
-                render();
+                applyFilter();
             });
         }).start();
+    }
+
+    /** 종류·크기 조건에 맞고 아직 안 고른 파일로 고르기 목록을 다시 만든다 (다시 검색하지 않음). */
+    private void applyFilter() {
+        if (allFiles == null) return;
+        // 고른 기록은 화면 쪽에서 바뀌므로 화면 스레드에서 거른다
+        Set<FileItem.Type> types = store.types();
+        long minSize = store.minSize();
+        List<FileItem> list = new ArrayList<>();
+        for (FileItem f : allFiles) {
+            if (!types.contains(f.type)) continue;
+            if (f.size < minSize) continue;
+            if (store.isKept(f) || store.inTrash(f.path)) continue;
+            list.add(f);
+        }
+        queue = list;
+        pos = 0;
+        history.clear();
+        render();
     }
 
     // ---------- 고르기 화면 ----------
@@ -336,6 +353,26 @@ public class MainActivity extends Activity {
         }
         scanText = null;
 
+        LinearLayout chips = new LinearLayout(this);
+        chips.setPadding(dp(16), 0, dp(16), dp(8));
+        boolean images = store.types().contains(FileItem.Type.IMAGE);
+        TextView imgChip = chip(images ? "🖼 사진 포함" : "🖼 사진 건너뜀", !images);
+        imgChip.setOnClickListener(v -> {
+            Set<FileItem.Type> t = store.types();
+            if (!t.remove(FileItem.Type.IMAGE)) t.add(FileItem.Type.IMAGE);
+            store.setTypes(t);
+            toast(t.contains(FileItem.Type.IMAGE) ? "사진도 보여 줘요." : "사진은 건너뛰어요.");
+            applyFilter();
+        });
+        chips.addView(imgChip);
+        long min = store.minSize();
+        TextView sizeChip = chip(min > 0 ? "📏 " + fmtSize(min) + " 이상만" : "📏 크기 전체", min > 0);
+        sizeChip.setOnClickListener(v -> pickMinSize());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+        clp.leftMargin = dp(8);
+        chips.addView(sizeChip, clp);
+        box.addView(chips);
+
         remainText = text("", 13, TEXT2);
         remainText.setPadding(dp(20), 0, dp(20), dp(8));
         box.addView(remainText);
@@ -349,11 +386,11 @@ public class MainActivity extends Activity {
         buttons.setGravity(Gravity.CENTER);
         buttons.setPadding(dp(16), dp(8), dp(16), dp(20));
         Button undo = circleButton("↶", TEXT2, 52);
-        undo.setOnClickListener(v -> undo());
+        repeatOnHold(undo, this::undo);
         Button del = circleButton("✕", DELETE, 68);
-        del.setOnClickListener(v -> decide(false));
+        repeatOnHold(del, () -> decide(false));
         Button keep = circleButton("✓", KEEP, 68);
-        keep.setOnClickListener(v -> decide(true));
+        repeatOnHold(keep, () -> decide(true));
         buttons.addView(labeled(del, "삭제함으로"));
         buttons.addView(labeled(undo, "되돌리기"));
         buttons.addView(labeled(keep, "남기기"));
@@ -599,19 +636,21 @@ public class MainActivity extends Activity {
     }
 
     /** keep=true 남기기(오른쪽), false 삭제함으로(왼쪽) */
-    private void decide(boolean keep) {
-        if (animating || topCard == null) return;
+    private boolean decide(boolean keep) {
+        if (topCard == null) return false;
+        if (animating) return true;
         animating = true;
         Card card = topCard;
         FileItem item = card.item;
         (keep ? card.keepStamp : card.deleteStamp).setAlpha(1f);
         float out = (keep ? 1 : -1) * cardArea.getWidth() * 1.4f;
-        if (nextCard != null) nextCard.animate().scaleX(1f).scaleY(1f).setDuration(200).start();
+        int ms = fast ? 70 : 220;
+        if (nextCard != null) nextCard.animate().scaleX(1f).scaleY(1f).setDuration(ms).start();
         card.animate()
                 .translationX(out)
                 .translationY(card.getTranslationY() + dp(40))
                 .rotation(keep ? 22 : -22)
-                .setDuration(220)
+                .setDuration(ms)
                 .withEndAction(() -> {
                     if (keep) store.keep(item);
                     else store.addTrash(item.path);
@@ -622,14 +661,15 @@ public class MainActivity extends Activity {
                     renderCards();
                 })
                 .start();
+        return true;
     }
 
-    private void undo() {
-        if (animating) return;
+    private boolean undo() {
+        if (animating) return true;
         Decision d = history.poll();
         if (d == null) {
-            toast("되돌릴 게 없어요.");
-            return;
+            if (!fast) toast("되돌릴 게 없어요.");
+            return false;
         }
         if (d.keep) store.unkeep(d.item);
         else store.removeTrash(Collections.singleton(d.item.path));
@@ -640,8 +680,99 @@ public class MainActivity extends Activity {
         if (topCard != null) {
             topCard.setTranslationX((d.keep ? 1 : -1) * cardArea.getWidth());
             topCard.setRotation(d.keep ? 16 : -16);
-            topCard.animate().translationX(0).rotation(0).setDuration(220).start();
+            topCard.animate().translationX(0).rotation(0).setDuration(fast ? 70 : 220).start();
         }
+        return true;
+    }
+
+    interface Action {
+        /** 계속 반복해도 되면 true (더 넘길 카드가 없으면 false) */
+        boolean run();
+    }
+
+    /** 한 번 누르면 한 번, 꾹 누르고 있으면 점점 빠르게 타다닥 반복한다. */
+    private void repeatOnHold(View button, Action action) {
+        Handler h = new Handler(Looper.getMainLooper());
+        int[] count = {0};
+        boolean[] repeated = {false};
+        Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                repeated[0] = true;
+                fast = true;
+                if (!action.run()) {
+                    fast = false;
+                    return;
+                }
+                count[0]++;
+                button.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                h.postDelayed(this, Math.max(90, 260 - count[0] * 25L));
+            }
+        };
+        button.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    count[0] = 0;
+                    repeated[0] = false;
+                    v.animate().scaleX(0.88f).scaleY(0.88f).setDuration(80).start();
+                    h.postDelayed(tick, 400);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    h.removeCallbacks(tick);
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(80).start();
+                    boolean wasRepeating = repeated[0];
+                    fast = false;
+                    if (e.getActionMasked() == MotionEvent.ACTION_UP && !wasRepeating) action.run();
+                    return true;
+            }
+            return true;
+        });
+    }
+
+    private TextView chip(String label, boolean on) {
+        TextView t = text(label, 13, on ? Color.WHITE : TEXT1);
+        t.setPadding(dp(12), dp(7), dp(12), dp(7));
+        t.setBackground(round(on ? ACCENT : Color.WHITE, 16, on ? 0 : LINE));
+        return t;
+    }
+
+    private void pickMinSize() {
+        long mb = 1024L * 1024;
+        long[] steps = {0, mb, 10 * mb, 50 * mb, 100 * mb, 500 * mb, 1024 * mb};
+        String[] labels = new String[steps.length + 1];
+        for (int i = 0; i < steps.length; i++) labels[i] = steps[i] == 0 ? "크기 상관없이 전체" : fmtSize(steps[i]) + " 이상";
+        labels[steps.length] = "직접 입력…";
+        new AlertDialog.Builder(this)
+                .setTitle("이 크기 이상인 파일만 보기")
+                .setItems(labels, (d, which) -> {
+                    if (which < steps.length) {
+                        store.setMinSize(steps[which]);
+                        applyFilter();
+                        return;
+                    }
+                    EditText input = new EditText(this);
+                    input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                    input.setHint("예: 20");
+                    FrameLayout wrap = new FrameLayout(this);
+                    wrap.setPadding(dp(24), dp(8), dp(24), 0);
+                    wrap.addView(input);
+                    new AlertDialog.Builder(this)
+                            .setTitle("몇 MB 이상?")
+                            .setView(wrap)
+                            .setNegativeButton("취소", null)
+                            .setPositiveButton("적용", (d2, w2) -> {
+                                try {
+                                    double v = Double.parseDouble(input.getText().toString().trim());
+                                    store.setMinSize(Math.max(0, Math.round(v * mb)));
+                                    applyFilter();
+                                } catch (NumberFormatException ex) {
+                                    toast("숫자를 넣어 주세요.");
+                                }
+                            })
+                            .show();
+                })
+                .show();
     }
 
     private void updateTrashTab() {
@@ -936,6 +1067,13 @@ public class MainActivity extends Activity {
                 progress.dismiss();
                 store.removeTrash(done);
                 selected.removeAll(done);
+                // 지운 파일이 필터를 바꿀 때 다시 나오지 않도록 검색 결과에서도 뺀다
+                if (allFiles != null) {
+                    Set<String> gone = new HashSet<>(done);
+                    List<FileItem> keep = new ArrayList<>();
+                    for (FileItem f : allFiles) if (!gone.contains(f.path)) keep.add(f);
+                    allFiles = keep;
+                }
                 history.clear();
                 String msg = fmtCount(done.size()) + "개 지웠어요 · " + fmtSize(freedFinal) + " 확보";
                 if (failedFinal > 0) msg += "\n" + fmtCount(failedFinal) + "개는 지우지 못했어요.";
@@ -982,13 +1120,19 @@ public class MainActivity extends Activity {
                 .setTitle("설정")
                 .setView(scroll)
                 .setNegativeButton("닫기", null)
-                .setPositiveButton("적용하고 다시 검색", (d, w) -> {
+                .setNeutralButton("다시 검색", (d, w) -> {
+                    trashScreen = false;
+                    startScan();
+                })
+                .setPositiveButton("적용", (d, w) -> {
                     Set<FileItem.Type> on = EnumSet.noneOf(FileItem.Type.class);
                     for (CheckBox cb : boxes) if (cb.isChecked()) on.add((FileItem.Type) cb.getTag());
                     store.setTypes(on);
+                    boolean hiddenChanged = hidden.isChecked() != store.showHidden();
                     store.setShowHidden(hidden.isChecked());
                     trashScreen = false;
-                    startScan();
+                    if (hiddenChanged || allFiles == null) startScan();
+                    else applyFilter();
                 })
                 .create();
         reset.setOnClickListener(v -> new AlertDialog.Builder(this)
@@ -998,7 +1142,7 @@ public class MainActivity extends Activity {
                     store.clearKept();
                     dialog.dismiss();
                     trashScreen = false;
-                    startScan();
+                    applyFilter();
                 })
                 .show());
         dialog.show();

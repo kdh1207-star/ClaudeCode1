@@ -106,6 +106,15 @@ final class Store {
         sp.edit().putStringSet("types", names).apply();
     }
 
+    /** 이 크기(바이트) 이상인 파일만 보여 준다. 0 이면 전체. */
+    long minSize() {
+        return sp.getLong("minSize", 0);
+    }
+
+    void setMinSize(long bytes) {
+        sp.edit().putLong("minSize", bytes).apply();
+    }
+
     boolean showHidden() {
         return sp.getBoolean("hidden", false);
     }

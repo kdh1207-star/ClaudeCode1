@@ -39,10 +39,9 @@ jobs:
           name: file-cleaner-apk
           path: file-cleaner.apk
 
-      # main 에 올라가면 고정된 다운로드 주소로 공개:
+      # 빌드할 때마다(어느 브랜치든) 고정된 다운로드 주소로 공개:
       # https://github.com/<저장소>/releases/download/cleaner-app/file-cleaner.apk
       - name: 다운로드 링크(릴리스) 갱신
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -51,6 +50,7 @@ jobs:
             gh release edit cleaner-app --title "파일 정리 앱 (빌드 ${{ github.run_number }})"
           else
             gh release create cleaner-app file-cleaner.apk \
+              --target ${{ github.sha }} \
               --title "파일 정리 앱 (빌드 ${{ github.run_number }})" \
               --notes "오래된 파일부터 한 장씩 넘기며 남길지 지울지 고르는 저장공간 정리 앱입니다. 휴대폰 크롬에서 file-cleaner.apk 를 받아 설치하세요." \
               --latest=false

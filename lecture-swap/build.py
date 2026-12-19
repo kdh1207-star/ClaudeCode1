@@ -8,7 +8,8 @@ import argparse, hashlib, html, json, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from lecture import SLIDES  # noqa: E402
+import importlib  # noqa: E402
+SLIDES, CHAPTER = [], ""
 from svgkit import defs  # noqa: E402
 
 OUT = os.path.join(HERE, "out")
@@ -53,12 +54,22 @@ WORDS = [("SOFR", "소파"), ("LIBOR", "리보"), ("FRA", "에프알에이"), ("
          ("'", ""), ("·", ", ")]
 
 
+LETTERS = dict(A="에이", B="비", C="씨", F="에프", K="케이", M="엠", P="피", R="알", S="에스", T="티",
+               V="브이", X="엑스", Y="와이", c="씨", p="피", r="알", m="엠", e="이")
+GREEK = {"β": " 베타 ", "α": " 알파 ", "η": " 에타 ", "τ": " 타우 ", "ε": " 엡실론 "}
+EXTRA_WORDS = []
+
+
 def to_speech(t):
+    t = re.sub(r"<[^>]+>", " ", t)
+    for a, b in EXTRA_WORDS:
+        t = t.replace(a, b)
     t = re.sub(r"(\d+)월", lambda m: {"6": "유월", "10": "시월"}.get(m.group(1), sino(int(m.group(1))) + "월"), t)
     for a, b in WORDS:
         t = t.replace(a, b)
-    t = re.sub(r"(?<![A-Za-z])A(?![A-Za-z])", "에이", t)
-    t = re.sub(r"(?<![A-Za-z])B(?![A-Za-z])", "비", t)
+    for a, b in GREEK.items():
+        t = t.replace(a, b)
+    t = re.sub(r"(?<![A-Za-z])[A-Za-z](?![A-Za-z])", lambda m: LETTERS.get(m.group(0), m.group(0)), t)
     t = re.sub(r"(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?", read_number, t)
     t = re.sub(r"\s+", " ", t)
     t = re.sub(r" ([,.?!])", r"\1", t).strip()
@@ -87,7 +98,7 @@ def write_html():
     secs = []
     for i, s in enumerate(SLIDES):
         head = "" if not s["title"] else (
-            f'<header><div class="chap">제6장 스왑 · {s["sect"]}</div><h2>{s["title"]}</h2>'
+            f'<header><div class="chap">{CHAPTER} · {s["sect"]}</div><h2>{s["title"]}</h2>'
             f'<div class="pg">교재 p.{s["page"]}</div></header>')
         body = s["body"] if not s["title"] else f'<div class="body">{s["body"]}</div>'
         secs.append(f'<section class="slide {s["cls"]}" id="s{i}">{head}{body}</section>')
@@ -99,7 +110,7 @@ window.setState = function(slide, step, cap, prog){
   root.querySelectorAll('[data-from]').forEach(e => e.classList.toggle('hidden', step < +e.dataset.from));
   root.querySelectorAll('[data-only]').forEach(e => e.classList.toggle('hidden', !inList(e.dataset.only, step)));
   root.querySelectorAll('[data-hl]').forEach(e => e.classList.toggle('hl', inList(e.dataset.hl, step)));
-  document.getElementById('cap').textContent = cap;
+  document.getElementById('cap').innerHTML = cap;
   document.getElementById('prog').style.width = (prog * 100) + '%';
 };"""
     page = (f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>{css}</style></head><body>'
@@ -210,10 +221,17 @@ def encode(fr):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model_dir", nargs="?")
+    ap.add_argument("--lecture", default="lecture", help="content module (lecture, lecture_ch7, ...)")
     ap.add_argument("--voice", default="F1")
     ap.add_argument("--speed", type=float, default=1.0)
     ap.add_argument("--only-html", action="store_true", help="render slide PNGs only (preview)")
     a = ap.parse_args()
+    global SLIDES, CHAPTER, OUT
+    mod = importlib.import_module(a.lecture)
+    SLIDES, CHAPTER = mod.SLIDES, getattr(mod, "CHAPTER", "제6장 스왑")
+    EXTRA_WORDS[:] = getattr(mod, "WORDS", [])
+    if a.lecture != "lecture":
+        OUT = os.path.join(HERE, "out_" + a.lecture.replace("lecture_", ""))
     write_html()
     fr = frames()
     print(f"{len(SLIDES)} slides, {len(fr)} narration frames")

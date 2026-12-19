@@ -12,6 +12,7 @@ Step attributes understood by deck.js:
 from svgkit import svg, node, arrow, text, ring, hlbox, badge
 
 SLIDES = []
+CHAPTER = "제6장 스왑"
 
 
 def slide(title, page, sect, body, steps, cls=""):

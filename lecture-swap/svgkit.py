@@ -69,3 +69,67 @@ def badge(x, y, s, color="green", w=None, **a):
     w = w or (len(s) * 22 + 40)
     return (f'<g {attrs(a)}><rect x="{x - w / 2}" y="{y - 28}" width="{w}" height="50" rx="25" fill="{c}"/>'
             f'<text x="{x}" y="{y + 7}" font-size="28" font-weight="800" fill="#fff" text-anchor="middle">{s}</text></g>')
+
+
+def sub(b, s):
+    return f'{b}<tspan baseline-shift="sub" font-size="65%">{s}</tspan>'
+
+
+class Chart:
+    """Payoff / profit chart in data coordinates, rendered as inline SVG."""
+    COL = {"fix": "#2563eb", "flt": "#ea580c", "gbp": "#7c3aed", "gray": "#475569",
+           "red": "#dc2626", "green": "#16a34a", "ink": "#1f2937"}
+
+    def __init__(self, w, h, xr, yr, xlabel="S<tspan baseline-shift='sub' font-size='65%'>T</tspan>",
+                 ylabel="", title="", pad=(70, 50, 60, 30)):
+        self.w, self.h, self.xr, self.yr = w, h, xr, yr
+        self.l, self.t, self.r, self.b = pad
+        self.parts = []
+        self.ya = 0 if yr[0] <= 0 <= yr[1] else yr[0]   # where the x-axis sits
+        x0, y0 = self.X(xr[0]), self.Y(self.ya)
+        self.parts.append(f'<line x1="{x0}" y1="{self.t - 10}" x2="{x0}" y2="{h - self.b}" stroke="#334155" stroke-width="3"/>')
+        self.parts.append(f'<line x1="{x0}" y1="{y0}" x2="{w - self.r + 10}" y2="{y0}" stroke="#334155" stroke-width="3"/>')
+        self.parts.append(text(w - self.r + 22, y0 + 10, xlabel, 30, "#334155", 700, "start"))
+        if ylabel:
+            self.parts.append(text(x0, self.t - 22, ylabel, 30, "#334155", 800))
+        if title:
+            self.parts.append(text(w / 2, 30, title, 30, "#1f3a68", 800))
+
+    def X(self, x):
+        return round(self.l + (x - self.xr[0]) / (self.xr[1] - self.xr[0]) * (self.w - self.l - self.r), 1)
+
+    def Y(self, y):
+        return round(self.t + (self.yr[1] - y) / (self.yr[1] - self.yr[0]) * (self.h - self.t - self.b), 1)
+
+    def line(self, pts, color="fix", width=6, dash=False, **a):
+        p = " ".join(f"{self.X(x)},{self.Y(y)}" for x, y in pts)
+        d = ' stroke-dasharray="10 8"' if dash else ""
+        self.parts.append(f'<polyline class="pl" points="{p}" fill="none" stroke="{self.COL[color]}" '
+                          f'stroke-width="{width}" stroke-linejoin="round"{d} {attrs(a)}/>')
+        return self
+
+    def guide(self, x=None, y=None, **a):
+        if x is not None:
+            self.parts.append(f'<line x1="{self.X(x)}" y1="{self.Y(self.ya)}" x2="{self.X(x)}" y2="{self.t}" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="6 6" {attrs(a)}/>')
+        if y is not None:
+            self.parts.append(f'<line x1="{self.X(self.xr[0])}" y1="{self.Y(y)}" x2="{self.w - self.r}" y2="{self.Y(y)}" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="6 6" {attrs(a)}/>')
+        return self
+
+    def label(self, x, y, s, color="ink", size=28, dx=0, dy=0, anchor="middle", weight=800, **a):
+        self.parts.append(text(self.X(x) + dx, self.Y(y) + dy, s, size, self.COL.get(color, color), weight, anchor, **a))
+        return self
+
+    def dot(self, x, y, color="red", r=9, **a):
+        self.parts.append(f'<circle cx="{self.X(x)}" cy="{self.Y(y)}" r="{r}" fill="{self.COL[color]}" {attrs(a)}/>')
+        return self
+
+    def ring(self, x, y, rx=50, ry=34, **a):
+        self.parts.append(ring(self.X(x), self.Y(y), rx, ry, **a))
+        return self
+
+    def raw(self, s):
+        self.parts.append(s)
+        return self
+
+    def svg(self):
+        return svg(self.w, self.h, "".join(self.parts))

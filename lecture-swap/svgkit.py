@@ -85,6 +85,8 @@ class Chart:
         self.w, self.h, self.xr, self.yr = w, h, xr, yr
         self.l, self.t, self.r, self.b = pad
         self.parts = []
+        Chart._n = getattr(Chart, "_n", 0) + 1
+        self.cid = f"cp{Chart._n}"
         self.ya = 0 if yr[0] <= 0 <= yr[1] else yr[0]   # where the x-axis sits
         x0, y0 = self.X(xr[0]), self.Y(self.ya)
         self.parts.append(f'<line x1="{x0}" y1="{self.t - 10}" x2="{x0}" y2="{h - self.b}" stroke="#334155" stroke-width="3"/>')
@@ -101,9 +103,11 @@ class Chart:
     def Y(self, y):
         return round(self.t + (self.yr[1] - y) / (self.yr[1] - self.yr[0]) * (self.h - self.t - self.b), 1)
 
-    def line(self, pts, color="fix", width=6, dash=False, **a):
+    def line(self, pts, color="fix", width=6, dash=False, clip=False, **a):
         p = " ".join(f"{self.X(x)},{self.Y(y)}" for x, y in pts)
         d = ' stroke-dasharray="10 8"' if dash else ""
+        if clip:
+            d += f' clip-path="url(#{self.cid})"'
         self.parts.append(f'<polyline class="pl" points="{p}" fill="none" stroke="{self.COL[color]}" '
                           f'stroke-width="{width}" stroke-linejoin="round"{d} {attrs(a)}/>')
         return self
@@ -132,4 +136,6 @@ class Chart:
         return self
 
     def svg(self):
-        return svg(self.w, self.h, "".join(self.parts))
+        cp = (f'<defs><clipPath id="{self.cid}"><rect x="{self.l - 4}" y="{self.t - 10}" '
+              f'width="{self.w - self.l - self.r + 14}" height="{self.h - self.t - self.b + 14}"/></clipPath></defs>')
+        return svg(self.w, self.h, cp + "".join(self.parts))

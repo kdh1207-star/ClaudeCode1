@@ -222,7 +222,7 @@ slide("영단어 ① 그리스 문자 (Greeks) 집중", "260–269", "영단어"
 # ================================================================== 12. 흐름별 핵심 영단어
 groups = [
     ("분포", "lognormal distribution · normal distribution · probability distribution · parameter · stock price volatility · expected return · stochastic process"),
-    ("평가", "risk-neutral valuation · Black-Scholes Model · Hull's formula · cumulative distribution function (cdf) · probability density function (pdf)"),
+    ("평가", "risk-neutral valuation · Black-Scholes Model · Hull (헐의 공식) · cumulative distribution function (cdf) · probability density function (pdf)"),
     ("방법", "numerical method · Monte Carlo simulation · random number generator · converge · path-dependent"),
     ("민감도", "Greeks · Delta · Gamma · Theta · Vega · Rho · derivatives · static analysis · dynamic behavior"),
 ]
@@ -230,7 +230,7 @@ grp_html = "".join(f'<div class="card sm bx" data-from="{i + 1}" data-hl="{i + 1
 slide("영단어 ② 흐름별로 묶어서 외우기", "241–269", "영단어", f"""
 <div class="stack" style="font-size:28px">{grp_html}</div>""", [
     ["나머지 영단어는 흐름별로 묶으면 외우기 쉽습니다. 분포 단계에서는 로그노멀 디스트리뷰션, 로그정규분포. 노멀 디스트리뷰션, 정규분포. 파라미터, 모수. 스톡 프라이스 볼러틸리티, 주가 변동성. 익스펙티드 리턴, 기대수익률. 스토캐스틱 프로세스, 확률과정입니다."],
-    ["평가 단계에서는 리스크 뉴트럴 밸류에이션, 위험중립 가치평가. 블랙숄즈 모델. 헐스 포뮬러, 헐의 공식. 큐뮬러티브 디스트리뷰션 펑션, 누적분포함수. 프라버빌리티 덴서티 펑션, 확률밀도함수입니다."],
+    ["평가 단계에서는 리스크 뉴트럴 밸류에이션, 위험중립 가치평가. 블랙숄즈 모델. 헐, 헐의 공식. 큐뮬러티브 디스트리뷰션 펑션, 누적분포함수. 프라버빌리티 덴서티 펑션, 확률밀도함수입니다."],
     ["방법 단계에서는 뉴메리컬 메서드, 수치적 방법. 몬테칼로 시뮬레이션. 랜덤 넘버 제너레이터, 난수발생기. 컨버지, 수렴하다. 패스 디펜던트, 과정의존적입니다."],
     ["민감도 단계에서는 앞에서 본 그릭스 다섯 개와, 데리버티브즈, 도함수들. 스태틱 어낼리시스, 정태분석. 다이내믹 비헤이비어, 동태적 행태입니다."],
 ])

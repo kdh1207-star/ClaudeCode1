@@ -16,7 +16,7 @@
 | probability density function (pdf) | 확률밀도함수 | N′(x) | 246 |
 | risk-neutral valuation | 위험중립 가치평가 | μ → r, 기대값을 r로 할인 | 247 |
 | transformation of variables | 변수 변환 | 적분 계산 기법 | 249 |
-| Hull's formula | 헐의 공식 | E[max(V − K, 0)] = E(V)N(d₁) − KN(d₂) | 249 |
+| Hull | 헐 (헐의 공식) | 교재 표기: 헐(Hull)의 공식 | 249 |
 | cumulative distribution function (cdf) | 누적분포함수 | N(x) = Prob[Z ≤ x] | 250 |
 | converge | 수렴하다 | 이항 → 로그정규, 이항 가격 → BS 가격 | 255 |
 | numerical method | 수치적 방법 | 이항, MC, 유한차분법 | 256 |

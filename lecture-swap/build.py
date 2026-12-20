@@ -99,7 +99,7 @@ def write_html():
     for i, s in enumerate(SLIDES):
         head = "" if not s["title"] else (
             f'<header><div class="chap">{CHAPTER} · {s["sect"]}</div><h2>{s["title"]}</h2>'
-            f'<div class="pg">교재 p.{s["page"]}</div></header>')
+            + (f'<div class="pg">교재 p.{s["page"]}</div>' if s["page"] else '') + '</header>')
         body = s["body"] if not s["title"] else f'<div class="body">{s["body"]}</div>'
         secs.append(f'<section class="slide {s["cls"]}" id="s{i}">{head}{body}</section>')
     js = r"""
